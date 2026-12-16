@@ -2,15 +2,40 @@ import io
 import csv
 import pandas as pd
 import streamlit as st
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
 
 st.set_page_config(
-    page_title="Painel de Boletins Escolares",
+    page_title="Painel de Boletins Escolares - CTPM",
     page_icon="📊",
     layout="wide",
 )
 
-st.title("📊 Painel de Análise de Boletins - CTPM")
-st.caption("Envie o arquivo Excel (.xlsx / .xls) ou CSV exportado do sistema escolar para gerar os relatórios.")
+st.title("📊 Painel de Análise e Ata de Recuperação - CTPM")
+st.caption("Envie a planilha de boletins (.xlsx, .xls ou .csv) para analisar o desempenho e gerar a Ata de Recuperação.")
+
+CODIGOS_DISCIPLINAS = {
+    "EDUCACAO FISICA": "012 - EDUCACAO FISICA",
+    "LINGUA INGLESA": "601 - LINGUA INGLESA",
+    "LIN.PORTUGUESA": "002 - LIN.PORTUGUESA",
+    "LIN.PORTUGUESA 2": "003 - LIN.PORTUGUESA 2",
+    "GEOGRAFIA": "009 - GEOGRAFIA",
+    "HISTORIA": "010 - HISTORIA",
+    "MATEMATICA": "017 - MATEMATICA",
+    "CIENCIAS": "019 - CIENCIAS",
+    "ARTE": "490 - ARTE",
+    "ED.SOCIO.ENS.RELIG.": "275 - ED.SOCIO.ENS.RELIG.",
+    "SOCIOLOGIA": "028 - SOCIOLOGIA",
+    "FILOSOFIA": "030 - FILOSOFIA",
+    "BIOLOGIA": "020 - BIOLOGIA",
+    "FISICA": "021 - FISICA",
+    "QUIMICA": "022 - QUIMICA",
+}
+
+
+def formatar_nome_disciplina(nome_bruto: str) -> str:
+    chave = nome_bruto.strip().upper()
+    return CODIGOS_DISCIPLINAS.get(chave, nome_bruto.strip())
 
 
 def to_float(valor):
@@ -100,6 +125,7 @@ def processar_boletins(nome_arquivo: str, conteudo_bytes: bytes) -> pd.DataFrame
             registros.append({
                 **aluno_atual,
                 "Disciplina": c0,
+                "Disciplina_Formatada": formatar_nome_disciplina(c0),
                 "1ª Etapa (Nota)": nota_1,
                 "1ª Etapa (Faltas)": faltas_1 or 0.0,
                 "2ª Etapa (Nota)": nota_2,
@@ -115,111 +141,126 @@ def processar_boletins(nome_arquivo: str, conteudo_bytes: bytes) -> pd.DataFrame
     return pd.DataFrame(registros)
 
 
-arquivo = st.file_uploader(
-    "Envie a planilha de boletins (.xlsx, .xls ou .csv)",
-    type=["xlsx", "xls", "csv"],
-)
+def montar_dados_ata(df_base: pd.DataFrame, media_corte: float):
+    disciplinas_ordenadas = []
+    vistos = set()
+    for d in df_base["Disciplina_Formatada"].tolist():
+        if d not in vistos:
+            vistos.add(d)
+            disciplinas_ordenadas.append(d)
 
-if arquivo is None:
-    st.info("👆 Selecione o arquivo Excel ou CSV acima para visualizar os dados.")
-    st.stop()
-
-df = processar_boletins(arquivo.name, arquivo.getvalue())
-
-if df.empty:
-    st.error("Não foi possível identificar registros de alunos neste arquivo.")
-    st.stop()
-
-# Filtros na barra lateral
-st.sidebar.header("Filtros")
-cursos = ["Todos"] + sorted(df["Curso"].dropna().unique().tolist())
-curso_sel = st.sidebar.selectbox("Curso / Série", cursos)
-
-df_filtrado = df.copy()
-if curso_sel != "Todos":
-    df_filtrado = df_filtrado[df_filtrado["Curso"] == curso_sel]
-
-turmas = ["Todas"] + sorted(df_filtrado["Turma"].dropna().unique().tolist())
-turma_sel = st.sidebar.selectbox("Turma", turmas)
-if turma_sel != "Todas":
-    df_filtrado = df_filtrado[df_filtrado["Turma"] == turma_sel]
-
-disciplinas = ["Todas"] + sorted(df_filtrado["Disciplina"].dropna().unique().tolist())
-disc_sel = st.sidebar.selectbox("Disciplina", disciplinas)
-if disc_sel != "Todas":
-    df_filtrado = df_filtrado[df_filtrado["Disciplina"] == disc_sel]
-
-media_corte = st.sidebar.slider("Nota mínima para aprovação (Total)", min_value=50.0, max_value=70.0, value=60.0, step=1.0)
-
-# Indicadores principais
-col1, col2, col3, col4 = st.columns(4)
-col1.metric("Alunos filtrados", df_filtrado["Matrícula"].nunique())
-col2.metric("Média Geral (Nota Final)", f"{df_filtrado['Nota Final'].mean():.2f}")
-col3.metric("Total de Faltas", int(df_filtrado["Total (Faltas)"].sum()))
-abaixo_media = df_filtrado[df_filtrado["Nota Final"] < media_corte]
-col4.metric(f"Registros < {media_corte:.0f} pts", len(abaixo_media))
-
-aba1, aba2, aba3 = st.tabs(["🏫 Visão por Disciplina", "🧑‍🎓 Boletim Individual", "⚠️ Atenção (Notas e Faltas)"])
-
-with aba1:
-    st.subheader("Média das Notas Finais por Disciplina")
-    resumo_disc = (
-        df_filtrado.groupby("Disciplina", as_index=False)
-        .agg(
-            Media_Nota=("Nota Final", "mean"),
-            Media_Faltas=("Total (Faltas)", "mean"),
-            Total_Faltas=("Total (Faltas)", "sum"),
-        )
-        .sort_values("Media_Nota", ascending=True)
+    alunos_unicos = (
+        df_base[["Turma", "Matrícula", "Aluno", "Período"]]
+        .drop_duplicates(subset=["Turma", "Matrícula", "Aluno"])
+        .sort_values(["Turma", "Aluno"])
     )
-    st.bar_chart(resumo_disc.set_index("Disciplina")["Media_Nota"])
-    st.dataframe(resumo_disc.round(2), use_container_width=True, hide_index=True)
 
-with aba2:
-    alunos = sorted(df_filtrado["Aluno"].dropna().unique().tolist())
-    aluno_sel = st.selectbox("Selecione o aluno", alunos)
-    df_aluno = df_filtrado[df_filtrado["Aluno"] == aluno_sel]
+    dados_alunos = []
+    max_rec = 1
 
-    if not df_aluno.empty:
-        info = df_aluno.iloc[0]
-        st.markdown(
-            f"**Matrícula:** {info['Matrícula']} | **Curso:** {info['Curso']} | **Turma:** {info['Turma']}"
-        )
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Média do Aluno", f"{df_aluno['Nota Final'].mean():.2f}")
-        c2.metric("Faltas Acumuladas", int(df_aluno["Total (Faltas)"].sum()))
-        c3.metric("Disciplinas < Corte", int((df_aluno["Nota Final"] < media_corte).sum()))
+    for _, row_aluno in alunos_unicos.iterrows():
+        turma = row_aluno["Turma"]
+        matricula = row_aluno["Matrícula"]
+        nome = row_aluno["Aluno"]
+        periodo = row_aluno["Período"]
 
-        colunas_exibir = [
-            "Disciplina",
-            "1ª Etapa (Nota)",
-            "2ª Etapa (Nota)",
-            "3ª Etapa (Nota)",
-            "Total (Nota)",
-            "Recuperação",
-            "Nota Final",
-            "Total (Faltas)",
+        df_al = df_base[
+            (df_base["Turma"] == turma)
+            & (df_base["Matrícula"] == matricula)
+            & (df_base["Aluno"] == nome)
         ]
-        st.dataframe(df_aluno[colunas_exibir], use_container_width=True, hide_index=True)
 
-with aba3:
-    st.subheader(f"Disciplinas com Nota Final abaixo de {media_corte:.0f} pontos")
-    st.dataframe(
-        abaixo_media[["Turma", "Aluno", "Disciplina", "Total (Nota)", "Recuperação", "Nota Final", "Total (Faltas)"]]
-        .sort_values(["Nota Final", "Total (Faltas)"], ascending=[True, False]),
-        use_container_width=True,
-        hide_index=True,
-    )
+        mapa_disc = {}
+        em_recuperacao = []
 
-# Exportar base tratada em Excel (.xlsx)
-st.divider()
-buffer_excel = io.BytesIO()
-with pd.ExcelWriter(buffer_excel, engine="openpyxl") as writer:
-    df_filtrado.to_excel(writer, index=False, sheet_name="Boletins_Consolidados")
+        for _, r in df_al.iterrows():
+            disc_fmt = r["Disciplina_Formatada"]
+            total = r["Total (Nota)"]
+            rec = r["Recuperação"]
 
-st.download_button(
-    "⬇️ Baixar Planilha Consolidada (.xlsx)",
-    data=buffer_excel.getvalue(),
-    file_name="boletins_consolidados.xlsx",
-    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-)
+            if total is None:
+                mapa_disc[disc_fmt] = "---"
+            elif total < media_corte:
+                mapa_disc[disc_fmt] = "Recuperação"
+                if rec is None:
+                    status_rec = "Em Recuperação"
+                elif rec >= media_corte:
+                    status_rec = "Aprovado"
+                else:
+                    status_rec = "Reprovado"
+
+                em_recuperacao.append({
+                    "disciplina": disc_fmt,
+                    "nota_rec": rec,
+                    "status_rec": status_rec,
+                })
+            else:
+                mapa_disc[disc_fmt] = "Aprovado"
+
+        if not em_recuperacao:
+            situacao_aluno = "Aprovado"
+            situacao_final = "Aprovado"
+        else:
+            situacao_aluno = "Em Recuperação"
+            statuses = [item["status_rec"] for item in em_recuperacao]
+            if "Reprovado" in statuses:
+                situacao_final = "Reprovado"
+            elif "Em Recuperação" in statuses:
+                situacao_final = "Em Recuperação"
+            else:
+                situacao_final = "Aprovado"
+
+        max_rec = max(max_rec, len(em_recuperacao))
+
+        dados_alunos.append({
+            "turma": turma,
+            "aluno": nome,
+            "periodo": periodo,
+            "mapa_disc": mapa_disc,
+            "situacao_aluno": situacao_aluno,
+            "em_recuperacao": em_recuperacao,
+            "total_rec": len(em_recuperacao),
+            "situacao_final": situacao_final,
+        })
+
+    return disciplinas_ordenadas, dados_alunos, max_rec
+
+
+def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
+    buffer = io.BytesIO()
+    disciplinas, dados_alunos, max_rec = montar_dados_ata(df_base, media_corte)
+    num_disc = len(disciplinas)
+
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        # Aba 1: Boletim Consolidado
+        colunas_export = [c for c in df_base.columns if c != "Disciplina_Formatada"]
+        df_base[colunas_export].to_excel(writer, index=False, sheet_name="Boletim_Consolidado")
+
+        # Aba 2: Ata de Recuperação (no modelo enviado)
+        wb = writer.book
+        ws = wb.create_sheet(title="Ata_Recuperacao")
+
+        # Estilos
+        borda_fina = Side(border_style="thin", color="000000")
+        borda = Border(left=borda_fina, right=borda_fina, top=borda_fina, bottom=borda_fina)
+        alinhamento_centro = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        alinhamento_esq = Alignment(horizontal="left", vertical="center", wrap_text=True)
+
+        fonte_header = Font(bold=True, size=10, color="000000")
+        fonte_texto = Font(size=10, color="000000")
+        fonte_rec = Font(bold=True, size=10, color="9C0006")
+        fonte_aprov = Font(bold=True, size=10, color="006100")
+
+        fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+        fill_sub = PatternFill(start_color="EDF2F8", end_color="EDF2F8", fill_type="solid")
+        fill_nao_estuda = PatternFill(start_color="A6A6A6", end_color="A6A6A6", fill_type="solid")
+        fill_rec = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+        fill_aprov = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+
+        # Índices das colunas da Ata
+        col_turma = 1
+        col_aluno = 2
+        col_disc_ini = 3
+        col_disc_fim = col_disc_ini + num_disc - 1
+        col_sit_aluno = col_disc_fim + 1
+        col_lista_ini = col_sit_aluno + 1
