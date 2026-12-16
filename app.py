@@ -139,128 +139,210 @@ def processar_boletins(nome_arquivo: str, conteudo_bytes: bytes) -> pd.DataFrame
             })
 
     return pd.DataFrame(registros)
+            if qtd_linhas > 1:
+                colunas_para_mesclar = (
+                    [col_turma, col_aluno]
+                    + list(range(col_disc_ini, col_disc_fim + 1))
+                    + [col_sit_aluno]
+                    + list(range(col_lista_ini, col_lista_fim + 1))
+                    + [col_total, col_sit_final]
+                )
+                for col_m in colunas_para_mesclar:
+                    ws.merge_cells(
+                        start_row=linha_atual,
+                        start_column=col_m,
+                        end_row=linha_fim,
+                        end_column=col_m,
+                    )
 
+            for r_sub in range(linha_atual, linha_fim + 1):
+                ws.row_dimensions[r_sub].height = 22
+                for c in range(1, col_sit_final + 1):
+                    cel = ws.cell(r_sub, c)
+                    cel.border = borda
+                    if c in (col_aluno, col_res_disc) or (col_lista_ini <= c <= col_lista_fim):
+                        cel.alignment = alinhamento_esq
+                    else:
+                        cel.alignment = alinhamento_centro
+                    if cel.font == Font():
+                        cel.font = fonte_texto
 
-def montar_dados_ata(df_base: pd.DataFrame, media_corte: float):
-    disciplinas_ordenadas = []
-    vistos = set()
-    for d in df_base["Disciplina_Formatada"].tolist():
-        if d not in vistos:
-            vistos.add(d)
-            disciplinas_ordenadas.append(d)
+            c_sit_al = ws.cell(linha_atual, col_sit_aluno)
+            if item["situacao_aluno"] == "Em Recuperação":
+                c_sit_al.fill = fill_rec
+                c_sit_al.font = fonte_rec
+            else:
+                c_sit_al.fill = fill_aprov
+                c_sit_al.font = fonte_aprov
 
-    alunos_unicos = (
-        df_base[["Turma", "Matrícula", "Aluno", "Período"]]
-        .drop_duplicates(subset=["Turma", "Matrícula", "Aluno"])
-        .sort_values(["Turma", "Aluno"])
+            c_sit_fn = ws.cell(linha_atual, col_sit_final)
+            if item["situacao_final"] == "Reprovado":
+                c_sit_fn.fill = fill_rec
+                c_sit_fn.font = fonte_rec
+            elif item["situacao_final"] == "Aprovado":
+                c_sit_fn.fill = fill_aprov
+                c_sit_fn.font = fonte_aprov
+
+            linha_atual = linha_fim + 1
+
+        ws.column_dimensions[get_column_letter(col_turma)].width = 10
+        ws.column_dimensions[get_column_letter(col_aluno)].width = 34
+        for idx in range(num_disc):
+            ws.column_dimensions[get_column_letter(col_disc_ini + idx)].width = 18
+        ws.column_dimensions[get_column_letter(col_sit_aluno)].width = 18
+        for idx in range(max_rec):
+            ws.column_dimensions[get_column_letter(col_lista_ini + idx)].width = 22
+        ws.column_dimensions[get_column_letter(col_total)].width = 9
+        ws.column_dimensions[get_column_letter(col_res_disc)].width = 24
+        ws.column_dimensions[get_column_letter(col_res_nota)].width = 16
+        ws.column_dimensions[get_column_letter(col_res_status)].width = 18
+        ws.column_dimensions[get_column_letter(col_sit_final)].width = 18
+
+        ws.freeze_panes = "C4"
+
+    return buffer.getvalue()
+arquivo = st.file_uploader(
+    "Envie a planilha de boletins (.xlsx, .xls ou .csv)",
+    type=["xlsx", "xls", "csv"],
+)
+
+if arquivo is None:
+    st.info("👆 Selecione o arquivo Excel ou CSV acima para visualizar os dados e gerar a Ata.")
+    st.stop()
+
+df = processar_boletins(arquivo.name, arquivo.getvalue())
+
+if df.empty:
+    st.error("Não foi possível identificar registros de alunos neste arquivo.")
+    st.stop()
+
+st.sidebar.header("Filtros")
+cursos = ["Todos"] + sorted(df["Curso"].dropna().unique().tolist())
+curso_sel = st.sidebar.selectbox("Curso / Série", cursos)
+
+df_filtrado = df.copy()
+if curso_sel != "Todos":
+    df_filtrado = df_filtrado[df_filtrado["Curso"] == curso_sel]
+
+turmas = ["Todas"] + sorted(df_filtrado["Turma"].dropna().unique().tolist())
+turma_sel = st.sidebar.selectbox("Turma", turmas)
+if turma_sel != "Todas":
+    df_filtrado = df_filtrado[df_filtrado["Turma"] == turma_sel]
+
+media_corte = st.sidebar.slider("Nota mínima para aprovação (Total)", min_value=50.0, max_value=70.0, value=60.0, step=1.0)
+
+col1, col2, col3, col4 = st.columns(4)
+col1.metric("Alunos filtrados", df_filtrado["Matrícula"].nunique())
+col2.metric("Média Geral (Nota Final)", f"{df_filtrado['Nota Final'].mean():.2f}")
+col3.metric("Total de Faltas", int(df_filtrado["Total (Faltas)"].sum()))
+abaixo_media = df_filtrado[df_filtrado["Total (Nota)"] < media_corte]
+col4.metric(f"Recuperações (< {media_corte:.0f} pts)", len(abaixo_media))
+
+aba1, aba2, aba3, aba4 = st.tabs([
+    "📋 Ata de Recuperação (Prévia)",
+    "🏫 Visão por Disciplina",
+    "🧑‍🎓 Boletim Individual",
+    "⚠️ Lista de Recuperação",
+])
+
+with aba1:
+    st.subheader("Prévia da Ata de Recuperação")
+    st.caption("Células cinzas (`---`) indicam disciplinas que o aluno não cursa.")
+    disciplinas_ata, dados_alunos_ata, _ = montar_dados_ata(df_filtrado, media_corte)
+
+    linhas_previa = []
+    for item in dados_alunos_ata:
+        linha_dict = {
+            "Turma": item["turma"],
+            "Aluno": item["aluno"],
+        }
+        for d in disciplinas_ata:
+            linha_dict[d] = item["mapa_disc"].get(d, "---")
+        linha_dict["Situação do Aluno"] = item["situacao_aluno"]
+        linha_dict["Disciplinas em Rec."] = ", ".join(r["disciplina"] for r in item["em_recuperacao"]) or "-"
+        linha_dict["Total"] = item["total_rec"]
+        linha_dict["Resultado Rec. Final"] = (
+            " | ".join(
+                f"{r['disciplina']}: {r['nota_rec'] if r['nota_rec'] is not None else 'S/N'} ({r['status_rec']})"
+                for r in item["em_recuperacao"]
+            )
+            or "-"
+        )
+        linha_dict["Situação Final"] = item["situacao_final"]
+        linhas_previa.append(linha_dict)
+
+    df_previa = pd.DataFrame(linhas_previa)
+
+    def estilizar_celula(val):
+        if val == "---":
+            return "background-color: #A6A6A6; color: #A6A6A6;"
+        if val in ("Recuperação", "Em Recuperação", "Reprovado"):
+            return "background-color: #FFC7CE; color: #9C0006; font-weight: bold;"
+        if val == "Aprovado":
+            return "background-color: #C6EFCE; color: #006100; font-weight: bold;"
+        return ""
+
+    st.dataframe(
+        df_previa.style.map(estilizar_celula),
+        use_container_width=True,
+        hide_index=True,
     )
 
-    dados_alunos = []
-    max_rec = 1
+with aba2:
+    st.subheader("Média das Notas Finais por Disciplina")
+    resumo_disc = (
+        df_filtrado.groupby("Disciplina", as_index=False)
+        .agg(
+            Media_Nota=("Nota Final", "mean"),
+            Media_Faltas=("Total (Faltas)", "mean"),
+            Total_Faltas=("Total (Faltas)", "sum"),
+        )
+        .sort_values("Media_Nota", ascending=True)
+    )
+    st.bar_chart(resumo_disc.set_index("Disciplina")["Media_Nota"])
+    st.dataframe(resumo_disc.round(2), use_container_width=True, hide_index=True)
 
-    for _, row_aluno in alunos_unicos.iterrows():
-        turma = row_aluno["Turma"]
-        matricula = row_aluno["Matrícula"]
-        nome = row_aluno["Aluno"]
-        periodo = row_aluno["Período"]
+with aba3:
+    alunos = sorted(df_filtrado["Aluno"].dropna().unique().tolist())
+    aluno_sel = st.selectbox("Selecione o aluno", alunos)
+    df_aluno = df_filtrado[df_filtrado["Aluno"] == aluno_sel]
 
-        df_al = df_base[
-            (df_base["Turma"] == turma)
-            & (df_base["Matrícula"] == matricula)
-            & (df_base["Aluno"] == nome)
+    if not df_aluno.empty:
+        info = df_aluno.iloc[0]
+        st.markdown(
+            f"**Matrícula:** {info['Matrícula']} | **Curso:** {info['Curso']} | **Turma:** {info['Turma']}"
+        )
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Média do Aluno", f"{df_aluno['Nota Final'].mean():.2f}")
+        c2.metric("Faltas Acumuladas", int(df_aluno["Total (Faltas)"].sum()))
+        c3.metric("Disciplinas em Rec.", int((df_aluno["Total (Nota)"] < media_corte).sum()))
+
+        colunas_exibir = [
+            "Disciplina",
+            "1ª Etapa (Nota)",
+            "2ª Etapa (Nota)",
+            "3ª Etapa (Nota)",
+            "Total (Nota)",
+            "Recuperação",
+            "Nota Final",
+            "Total (Faltas)",
         ]
+        st.dataframe(df_aluno[colunas_exibir], use_container_width=True, hide_index=True)
 
-        mapa_disc = {}
-        em_recuperacao = []
+with aba4:
+    st.subheader(f"Disciplinas com Total abaixo de {media_corte:.0f} pontos")
+    st.dataframe(
+        abaixo_media[["Turma", "Aluno", "Disciplina", "Total (Nota)", "Recuperação", "Nota Final", "Total (Faltas)"]]
+        .sort_values(["Turma", "Aluno", "Total (Nota)"], ascending=[True, True, True]),
+        use_container_width=True,
+        hide_index=True,
+    )
 
-        for _, r in df_al.iterrows():
-            disc_fmt = r["Disciplina_Formatada"]
-            total = r["Total (Nota)"]
-            rec = r["Recuperação"]
-
-            if total is None:
-                mapa_disc[disc_fmt] = "---"
-            elif total < media_corte:
-                mapa_disc[disc_fmt] = "Recuperação"
-                if rec is None:
-                    status_rec = "Em Recuperação"
-                elif rec >= media_corte:
-                    status_rec = "Aprovado"
-                else:
-                    status_rec = "Reprovado"
-
-                em_recuperacao.append({
-                    "disciplina": disc_fmt,
-                    "nota_rec": rec,
-                    "status_rec": status_rec,
-                })
-            else:
-                mapa_disc[disc_fmt] = "Aprovado"
-
-        if not em_recuperacao:
-            situacao_aluno = "Aprovado"
-            situacao_final = "Aprovado"
-        else:
-            situacao_aluno = "Em Recuperação"
-            statuses = [item["status_rec"] for item in em_recuperacao]
-            if "Reprovado" in statuses:
-                situacao_final = "Reprovado"
-            elif "Em Recuperação" in statuses:
-                situacao_final = "Em Recuperação"
-            else:
-                situacao_final = "Aprovado"
-
-        max_rec = max(max_rec, len(em_recuperacao))
-
-        dados_alunos.append({
-            "turma": turma,
-            "aluno": nome,
-            "periodo": periodo,
-            "mapa_disc": mapa_disc,
-            "situacao_aluno": situacao_aluno,
-            "em_recuperacao": em_recuperacao,
-            "total_rec": len(em_recuperacao),
-            "situacao_final": situacao_final,
-        })
-
-    return disciplinas_ordenadas, dados_alunos, max_rec
-
-
-def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
-    buffer = io.BytesIO()
-    disciplinas, dados_alunos, max_rec = montar_dados_ata(df_base, media_corte)
-    num_disc = len(disciplinas)
-
-    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
-        # Aba 1: Boletim Consolidado
-        colunas_export = [c for c in df_base.columns if c != "Disciplina_Formatada"]
-        df_base[colunas_export].to_excel(writer, index=False, sheet_name="Boletim_Consolidado")
-
-        # Aba 2: Ata de Recuperação (no modelo enviado)
-        wb = writer.book
-        ws = wb.create_sheet(title="Ata_Recuperacao")
-
-        # Estilos
-        borda_fina = Side(border_style="thin", color="000000")
-        borda = Border(left=borda_fina, right=borda_fina, top=borda_fina, bottom=borda_fina)
-        alinhamento_centro = Alignment(horizontal="center", vertical="center", wrap_text=True)
-        alinhamento_esq = Alignment(horizontal="left", vertical="center", wrap_text=True)
-
-        fonte_header = Font(bold=True, size=10, color="000000")
-        fonte_texto = Font(size=10, color="000000")
-        fonte_rec = Font(bold=True, size=10, color="9C0006")
-        fonte_aprov = Font(bold=True, size=10, color="006100")
-
-        fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
-        fill_sub = PatternFill(start_color="EDF2F8", end_color="EDF2F8", fill_type="solid")
-        fill_nao_estuda = PatternFill(start_color="A6A6A6", end_color="A6A6A6", fill_type="solid")
-        fill_rec = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
-        fill_aprov = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
-
-        # Índices das colunas da Ata
-        col_turma = 1
-        col_aluno = 2
-        col_disc_ini = 3
-        col_disc_fim = col_disc_ini + num_disc - 1
-        col_sit_aluno = col_disc_fim + 1
-        col_lista_ini = col_sit_aluno + 1
+st.divider()
+excel_bytes = gerar_excel_completo(df_filtrado, media_corte)
+st.download_button(
+    "⬇️ Baixar Excel Completo (Boletim Consolidado + Ata de Recuperação)",
+    data=excel_bytes,
+    file_name="boletim_e_ata_recuperacao.xlsx",
+    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+)
