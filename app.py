@@ -234,14 +234,16 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
 
         fonte_header = Font(bold=True, size=10, color="000000")
         fonte_texto = Font(size=10, color="000000")
-        fonte_rec = Font(bold=True, size=10, color="9C0006")
-        fonte_aprov = Font(bold=True, size=10, color="006100")
+        fonte_rec = Font(bold=True, size=10, color="9C6500")
+        fonte_rep = Font(bold=True, size=10, color="9C0006")
+        fonte_aprov = Font(size=10, color="000000")
 
         fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
         fill_sub = PatternFill(start_color="EDF2F8", end_color="EDF2F8", fill_type="solid")
         fill_nao_estuda = PatternFill(start_color="A6A6A6", end_color="A6A6A6", fill_type="solid")
-        fill_rec = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
-        fill_aprov = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+        fill_rec = PatternFill(start_color="FFEB9C", end_color="FFEB9C", fill_type="solid")
+        fill_rep = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+        fill_aprov = PatternFill(start_color="FFFFFF", end_color="FFFFFF", fill_type="solid")
 
         col_turma = 1
         col_aluno = 2
@@ -258,11 +260,9 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
         if not periodo_titulo.lower().startswith("ano"):
             periodo_titulo = f"Ano Letivo - {periodo_titulo}"
 
-        ws.cell(1, col_turma, "Turma")
-        ws.merge_cells(start_row=1, start_column=col_turma, end_row=3, end_column=col_turma)
-
-        ws.cell(1, col_aluno, "Aluno")
-        ws.merge_cells(start_row=1, start_column=col_aluno, end_row=3, end_column=col_aluno)
+        # Linhas 1 e 2: Títulos superiores agrupados (sem mesclar com a linha 3 para manter o filtro ativo)
+        ws.cell(1, col_turma, "Dados do Aluno")
+        ws.merge_cells(start_row=1, start_column=col_turma, end_row=2, end_column=col_aluno)
 
         ws.cell(1, col_disc_ini, periodo_titulo)
         ws.merge_cells(start_row=1, start_column=col_disc_ini, end_row=1, end_column=col_disc_fim)
@@ -270,29 +270,23 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
         ws.cell(2, col_disc_ini, "Disciplinas")
         ws.merge_cells(start_row=2, start_column=col_disc_ini, end_row=2, end_column=col_disc_fim)
 
-        for idx, disc in enumerate(disciplinas):
-            ws.cell(3, col_disc_ini + idx, disc)
-
-        ws.cell(1, col_sit_aluno, "Situação do Aluno")
-        ws.merge_cells(start_row=1, start_column=col_sit_aluno, end_row=3, end_column=col_sit_aluno)
-
-        ws.cell(1, col_total, "Total")
-        ws.merge_cells(start_row=1, start_column=col_total, end_row=3, end_column=col_total)
+        ws.cell(1, col_sit_aluno, "Resumo")
+        ws.merge_cells(start_row=1, start_column=col_sit_aluno, end_row=2, end_column=col_total)
 
         ws.cell(1, col_res_disc, "Resultado da Recuperação Final")
-        ws.merge_cells(start_row=1, start_column=col_res_disc, end_row=1, end_column=col_sit_final)
+        ws.merge_cells(start_row=1, start_column=col_res_disc, end_row=2, end_column=col_sit_final)
 
-        ws.cell(2, col_res_disc, "Disciplinas")
-        ws.merge_cells(start_row=2, start_column=col_res_disc, end_row=3, end_column=col_res_disc)
-
-        ws.cell(2, col_res_nota, "Nota da Avaliação")
-        ws.merge_cells(start_row=2, start_column=col_res_nota, end_row=3, end_column=col_res_nota)
-
-        ws.cell(2, col_res_status, "Status na Disciplina")
-        ws.merge_cells(start_row=2, start_column=col_res_status, end_row=3, end_column=col_res_status)
-
-        ws.cell(2, col_sit_final, "Situação Final")
-        ws.merge_cells(start_row=2, start_column=col_sit_final, end_row=3, end_column=col_sit_final)
+        # Linha 3: Cabeçalhos individuais de cada coluna (onde fica a setinha do Filtro do Excel)
+        ws.cell(3, col_turma, "Turma")
+        ws.cell(3, col_aluno, "Aluno")
+        for idx, disc in enumerate(disciplinas):
+            ws.cell(3, col_disc_ini + idx, disc)
+        ws.cell(3, col_sit_aluno, "Situação do Aluno")
+        ws.cell(3, col_total, "Total")
+        ws.cell(3, col_res_disc, "Disciplinas")
+        ws.cell(3, col_res_nota, "Nota da Avaliação")
+        ws.cell(3, col_res_status, "Status na Disciplina")
+        ws.cell(3, col_sit_final, "Situação Final")
 
         for r in range(1, 4):
             for c in range(1, col_sit_final + 1):
@@ -300,10 +294,10 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
                 celula.font = fonte_header
                 celula.alignment = alinhamento_centro
                 celula.border = borda
-                celula.fill = fill_header if r == 1 else fill_sub
+                celula.fill = fill_header if r in (1, 2) else fill_sub
 
-        ws.row_dimensions[1].height = 24
-        ws.row_dimensions[2].height = 22
+        ws.row_dimensions[1].height = 22
+        ws.row_dimensions[2].height = 20
         ws.row_dimensions[3].height = 36
         linha_atual = 4
         for item in dados_alunos:
@@ -311,8 +305,11 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
             qtd_linhas = max(1, len(recs))
             linha_fim = linha_atual + qtd_linhas - 1
 
-            ws.cell(linha_atual, col_turma, item["turma"])
-            ws.cell(linha_atual, col_aluno, item["aluno"])
+            # Preenche Turma e Aluno em todas as sublinhas para que o filtro do Excel não deixe linhas órfãs
+            for r_sub in range(linha_atual, linha_fim + 1):
+                ws.cell(r_sub, col_turma, item["turma"])
+                ws.cell(r_sub, col_aluno, item["aluno"])
+
             ws.cell(linha_atual, col_sit_aluno, item["situacao_aluno"])
             ws.cell(linha_atual, col_total, item["total_rec"])
             ws.cell(linha_atual, col_sit_final, item["situacao_final"])
@@ -346,8 +343,8 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
                         c_st.fill = fill_aprov
                         c_st.font = fonte_aprov
                     elif rec_info["status_rec"] == "Reprovado":
-                        c_st.fill = fill_rec
-                        c_st.font = fonte_rec
+                        c_st.fill = fill_rep
+                        c_st.font = fonte_rep
             else:
                 ws.cell(linha_atual, col_res_disc, "-")
                 ws.cell(linha_atual, col_res_nota, "-")
@@ -389,15 +386,15 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
 
             c_sit_fn = ws.cell(linha_atual, col_sit_final)
             if item["situacao_final"] == "Reprovado":
-                c_sit_fn.fill = fill_rec
-                c_sit_fn.font = fonte_rec
+                c_sit_fn.fill = fill_rep
+                c_sit_fn.font = fonte_rep
             elif item["situacao_final"] == "Aprovado":
                 c_sit_fn.fill = fill_aprov
                 c_sit_fn.font = fonte_aprov
 
             linha_atual = linha_fim + 1
 
-        ws.column_dimensions[get_column_letter(col_turma)].width = 10
+        ws.column_dimensions[get_column_letter(col_turma)].width = 11
         ws.column_dimensions[get_column_letter(col_aluno)].width = 34
         for idx in range(num_disc):
             ws.column_dimensions[get_column_letter(col_disc_ini + idx)].width = 18
@@ -408,6 +405,10 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
         ws.column_dimensions[get_column_letter(col_res_status)].width = 18
         ws.column_dimensions[get_column_letter(col_sit_final)].width = 18
 
+        # Ativa o filtro nativo na Linha 3 e congela os cabeçalhos (Linhas 1 a 3)
+        ultima_coluna_letra = get_column_letter(col_sit_final)
+        ultima_linha_dados = max(4, linha_atual - 1)
+        ws.auto_filter.ref = f"A3:{ultima_coluna_letra}{ultima_linha_dados}"
         ws.freeze_panes = "C4"
 
     return buffer.getvalue()
@@ -485,10 +486,12 @@ with aba1:
     def estilizar_celula(val):
         if val == "---":
             return "background-color: #A6A6A6; color: #A6A6A6;"
-        if val in ("Recuperação", "Em Recuperação", "Reprovado"):
+        if val in ("Recuperação", "Em Recuperação"):
+            return "background-color: #FFEB9C; color: #9C6500; font-weight: bold;"
+        if val == "Reprovado":
             return "background-color: #FFC7CE; color: #9C0006; font-weight: bold;"
         if val == "Aprovado":
-            return "background-color: #C6EFCE; color: #006100; font-weight: bold;"
+            return "background-color: #FFFFFF; color: #000000;"
         return ""
 
     st.dataframe(
