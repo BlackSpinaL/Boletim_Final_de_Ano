@@ -32,11 +32,9 @@ CODIGOS_DISCIPLINAS = {
     "QUIMICA": "022 - QUIMICA",
 }
 
-
 def formatar_nome_disciplina(nome_bruto: str) -> str:
     chave = nome_bruto.strip().upper()
     return CODIGOS_DISCIPLINAS.get(chave, nome_bruto.strip())
-
 
 def to_float(valor):
     if valor is None or (isinstance(valor, float) and pd.isna(valor)):
@@ -48,7 +46,6 @@ def to_float(valor):
         return float(texto)
     except ValueError:
         return None
-
 
 def extrair_linhas(nome_arquivo: str, conteudo_bytes: bytes) -> list[list[str]]:
     nome_lower = nome_arquivo.lower()
@@ -82,8 +79,6 @@ def extrair_linhas(nome_arquivo: str, conteudo_bytes: bytes) -> list[list[str]]:
         linhas_brutas = list(leitor)
 
     return linhas_brutas
-
-
 @st.cache_data
 def processar_boletins(nome_arquivo: str, conteudo_bytes: bytes) -> pd.DataFrame:
     linhas = extrair_linhas(nome_arquivo, conteudo_bytes)
@@ -139,6 +134,238 @@ def processar_boletins(nome_arquivo: str, conteudo_bytes: bytes) -> pd.DataFrame
             })
 
     return pd.DataFrame(registros)
+
+def montar_dados_ata(df_base: pd.DataFrame, media_corte: float):
+    disciplinas_ordenadas = []
+    vistos = set()
+    for d in df_base["Disciplina_Formatada"].tolist():
+        if d not in vistos:
+            vistos.add(d)
+            disciplinas_ordenadas.append(d)
+
+    alunos_unicos = (
+        df_base[["Turma", "Matrícula", "Aluno", "Período"]]
+        .drop_duplicates(subset=["Turma", "Matrícula", "Aluno"])
+        .sort_values(["Turma", "Aluno"])
+    )
+
+    dados_alunos = []
+    max_rec = 1
+
+    for _, row_aluno in alunos_unicos.iterrows():
+        turma = row_aluno["Turma"]
+        matricula = row_aluno["Matrícula"]
+        nome = row_aluno["Aluno"]
+        periodo = row_aluno["Período"]
+
+        df_al = df_base[
+            (df_base["Turma"] == turma)
+            & (df_base["Matrícula"] == matricula)
+            & (df_base["Aluno"] == nome)
+        ]
+
+        mapa_disc = {}
+        em_recuperacao = []
+
+        for _, r in df_al.iterrows():
+            disc_fmt = r["Disciplina_Formatada"]
+            total = r["Total (Nota)"]
+            rec = r["Recuperação"]
+
+            if total is None:
+                mapa_disc[disc_fmt] = "---"
+            elif total < media_corte:
+                mapa_disc[disc_fmt] = "Recuperação"
+                if rec is None:
+                    status_rec = "Em Recuperação"
+                elif rec >= media_corte:
+                    status_rec = "Aprovado"
+                else:
+                    status_rec = "Reprovado"
+
+                em_recuperacao.append({
+                    "disciplina": disc_fmt,
+                    "nota_rec": rec,
+                    "status_rec": status_rec,
+                })
+            else:
+                mapa_disc[disc_fmt] = "Aprovado"
+
+        if not em_recuperacao:
+            situacao_aluno = "Aprovado"
+            situacao_final = "Aprovado"
+        else:
+            situacao_aluno = "Em Recuperação"
+            statuses = [item["status_rec"] for item in em_recuperacao]
+            if "Reprovado" in statuses:
+                situacao_final = "Reprovado"
+            elif "Em Recuperação" in statuses:
+                situacao_final = "Em Recuperação"
+            else:
+                situacao_final = "Aprovado"
+
+        max_rec = max(max_rec, len(em_recuperacao))
+
+        dados_alunos.append({
+            "turma": turma,
+            "aluno": nome,
+            "periodo": periodo,
+            "mapa_disc": mapa_disc,
+            "situacao_aluno": situacao_aluno,
+            "em_recuperacao": em_recuperacao,
+            "total_rec": len(em_recuperacao),
+            "situacao_final": situacao_final,
+        })
+
+    return disciplinas_ordenadas, dados_alunos, max_rec
+def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
+    buffer = io.BytesIO()
+    disciplinas, dados_alunos, max_rec = montar_dados_ata(df_base, media_corte)
+    num_disc = len(disciplinas)
+
+    with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
+        colunas_export = [c for c in df_base.columns if c != "Disciplina_Formatada"]
+        df_base[colunas_export].to_excel(writer, index=False, sheet_name="Boletim_Consolidado")
+
+        wb = writer.book
+        ws = wb.create_sheet(title="Ata_Recuperacao")
+
+        borda_fina = Side(border_style="thin", color="000000")
+        borda = Border(left=borda_fina, right=borda_fina, top=borda_fina, bottom=borda_fina)
+        alinhamento_centro = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        alinhamento_esq = Alignment(horizontal="left", vertical="center", wrap_text=True)
+
+        fonte_header = Font(bold=True, size=10, color="000000")
+        fonte_texto = Font(size=10, color="000000")
+        fonte_rec = Font(bold=True, size=10, color="9C0006")
+        fonte_aprov = Font(bold=True, size=10, color="006100")
+
+        fill_header = PatternFill(start_color="D9E1F2", end_color="D9E1F2", fill_type="solid")
+        fill_sub = PatternFill(start_color="EDF2F8", end_color="EDF2F8", fill_type="solid")
+        fill_nao_estuda = PatternFill(start_color="A6A6A6", end_color="A6A6A6", fill_type="solid")
+        fill_rec = PatternFill(start_color="FFC7CE", end_color="FFC7CE", fill_type="solid")
+        fill_aprov = PatternFill(start_color="C6EFCE", end_color="C6EFCE", fill_type="solid")
+
+        col_turma = 1
+        col_aluno = 2
+        col_disc_ini = 3
+        col_disc_fim = col_disc_ini + num_disc - 1
+        col_sit_aluno = col_disc_fim + 1
+        col_lista_ini = col_sit_aluno + 1
+        col_lista_fim = col_lista_ini + max_rec - 1
+        col_total = col_lista_fim + 1
+        col_res_disc = col_total + 1
+        col_res_nota = col_total + 2
+        col_res_status = col_total + 3
+        col_sit_final = col_total + 4
+
+        periodo_titulo = str(dados_alunos[0]["periodo"]).strip() if dados_alunos else "ANO 2026"
+        if not periodo_titulo.lower().startswith("ano"):
+            periodo_titulo = f"Ano Letivo - {periodo_titulo}"
+
+        ws.cell(1, col_turma, "Turma")
+        ws.merge_cells(start_row=1, start_column=col_turma, end_row=3, end_column=col_turma)
+
+        ws.cell(1, col_aluno, "Aluno")
+        ws.merge_cells(start_row=1, start_column=col_aluno, end_row=3, end_column=col_aluno)
+
+        ws.cell(1, col_disc_ini, periodo_titulo)
+        ws.merge_cells(start_row=1, start_column=col_disc_ini, end_row=1, end_column=col_disc_fim)
+
+        ws.cell(2, col_disc_ini, "Disciplinas")
+        ws.merge_cells(start_row=2, start_column=col_disc_ini, end_row=2, end_column=col_disc_fim)
+
+        for idx, disc in enumerate(disciplinas):
+            ws.cell(3, col_disc_ini + idx, disc)
+
+        ws.cell(1, col_sit_aluno, "Situação do Aluno")
+        ws.merge_cells(start_row=1, start_column=col_sit_aluno, end_row=3, end_column=col_sit_aluno)
+
+        ws.cell(1, col_lista_ini, "Lista das Disciplinas em Recuperação")
+        ws.merge_cells(start_row=1, start_column=col_lista_ini, end_row=3, end_column=col_lista_fim)
+
+        ws.cell(1, col_total, "Total")
+        ws.merge_cells(start_row=1, start_column=col_total, end_row=3, end_column=col_total)
+
+        ws.cell(1, col_res_disc, "Resultado da Recuperação Final")
+        ws.merge_cells(start_row=1, start_column=col_res_disc, end_row=1, end_column=col_sit_final)
+
+        ws.cell(2, col_res_disc, "Disciplinas")
+        ws.merge_cells(start_row=2, start_column=col_res_disc, end_row=3, end_column=col_res_disc)
+
+        ws.cell(2, col_res_nota, "Nota da Avaliação")
+        ws.merge_cells(start_row=2, start_column=col_res_nota, end_row=3, end_column=col_res_nota)
+
+        ws.cell(2, col_res_status, "Status na Disciplina")
+        ws.merge_cells(start_row=2, start_column=col_res_status, end_row=3, end_column=col_res_status)
+
+        ws.cell(2, col_sit_final, "Situação Final")
+        ws.merge_cells(start_row=2, start_column=col_sit_final, end_row=3, end_column=col_sit_final)
+
+        for r in range(1, 4):
+            for c in range(1, col_sit_final + 1):
+                celula = ws.cell(r, c)
+                celula.font = fonte_header
+                celula.alignment = alinhamento_centro
+                celula.border = borda
+                celula.fill = fill_header if r == 1 else fill_sub
+
+        ws.row_dimensions[1].height = 24
+        ws.row_dimensions[2].height = 22
+        ws.row_dimensions[3].height = 36
+        linha_atual = 4
+        for item in dados_alunos:
+            recs = item["em_recuperacao"]
+            qtd_linhas = max(1, len(recs))
+            linha_fim = linha_atual + qtd_linhas - 1
+
+            ws.cell(linha_atual, col_turma, item["turma"])
+            ws.cell(linha_atual, col_aluno, item["aluno"])
+            ws.cell(linha_atual, col_sit_aluno, item["situacao_aluno"])
+            ws.cell(linha_atual, col_total, item["total_rec"])
+            ws.cell(linha_atual, col_sit_final, item["situacao_final"])
+
+            for idx, disc in enumerate(disciplinas):
+                c_idx = col_disc_ini + idx
+                status_disc = item["mapa_disc"].get(disc, "---")
+                cel = ws.cell(linha_atual, c_idx, "" if status_disc == "---" else status_disc)
+
+                if status_disc == "---":
+                    for r_sub in range(linha_atual, linha_fim + 1):
+                        ws.cell(r_sub, c_idx).fill = fill_nao_estuda
+                elif status_disc == "Recuperação":
+                    cel.fill = fill_rec
+                    cel.font = fonte_rec
+                else:
+                    cel.fill = fill_aprov
+                    cel.font = fonte_aprov
+
+            for idx_rec in range(max_rec):
+                c_idx = col_lista_ini + idx_rec
+                nome_rec = recs[idx_rec]["disciplina"] if idx_rec < len(recs) else ""
+                ws.cell(linha_atual, c_idx, nome_rec)
+
+            if recs:
+                for offset, rec_info in enumerate(recs):
+                    r_sub = linha_atual + offset
+                    ws.cell(r_sub, col_res_disc, rec_info["disciplina"])
+                    ws.cell(
+                        r_sub,
+                        col_res_nota,
+                        rec_info["nota_rec"] if rec_info["nota_rec"] is not None else "",
+                    )
+                    c_st = ws.cell(r_sub, col_res_status, rec_info["status_rec"])
+                    if rec_info["status_rec"] == "Aprovado":
+                        c_st.fill = fill_aprov
+                        c_st.font = fonte_aprov
+                    elif rec_info["status_rec"] == "Reprovado":
+                        c_st.fill = fill_rec
+                        c_st.font = fonte_rec
+            else:
+                ws.cell(linha_atual, col_res_disc, "-")
+                ws.cell(linha_atual, col_res_nota, "-")
+                ws.cell(linha_atual, col_res_status, "-")
+
             if qtd_linhas > 1:
                 colunas_para_mesclar = (
                     [col_turma, col_aluno]
