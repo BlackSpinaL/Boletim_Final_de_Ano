@@ -10,14 +10,14 @@ st.set_page_config(
 )
 
 st.title("📊 Painel de Análise de Boletins - CTPM")
-st.caption("Faça o upload do arquivo CSV de boletins para analisar notas, faltas, recuperações e desempenho por turma.")
+st.caption("Envie o arquivo Excel (.xlsx / .xls) ou CSV exportado do sistema escolar para gerar os relatórios.")
 
 
-def to_float(valor: str):
-    if valor is None:
+def to_float(valor):
+    if valor is None or (isinstance(valor, float) and pd.isna(valor)):
         return None
-    texto = valor.strip().replace(",", ".")
-    if texto == "":
+    texto = str(valor).strip().replace(",", ".")
+    if texto == "" or texto.lower() == "nan":
         return None
     try:
         return float(texto)
@@ -25,42 +25,58 @@ def to_float(valor: str):
         return None
 
 
-@st.cache_data
-def processar_boletins(conteudo_bytes: bytes) -> pd.DataFrame:
-    texto = conteudo_bytes.decode("utf-8-sig", errors="replace")
-    leitor = csv.reader(io.StringIO(texto))
+def extrair_linhas(nome_arquivo: str, conteudo_bytes: bytes) -> list[list[str]]:
+    nome_lower = nome_arquivo.lower()
+    linhas_brutas = []
 
+    if nome_lower.endswith((".xlsx", ".xls")):
+        abas = pd.read_excel(io.BytesIO(conteudo_bytes), sheet_name=None, header=None, dtype=str)
+        for df_aba in abas.values():
+            df_aba = df_aba.fillna("")
+            linhas_brutas.extend(df_aba.values.tolist())
+    else:
+        texto = conteudo_bytes.decode("utf-8-sig", errors="replace")
+        leitor = csv.reader(io.StringIO(texto))
+        linhas_brutas = list(leitor)
+
+    return linhas_brutas
+
+
+@st.cache_data
+def processar_boletins(nome_arquivo: str, conteudo_bytes: bytes) -> pd.DataFrame:
+    linhas = extrair_linhas(nome_arquivo, conteudo_bytes)
     registros = []
     aluno_atual = {}
 
-    for linha in leitor:
-        if not any(celula.strip() for celula in linha):
+    for linha in linhas:
+        linha_limpa = [str(celula).strip() if celula is not None else "" for celula in linha]
+        if not any(linha_limpa):
             continue
 
-        c0 = linha[0].strip() if len(linha) > 0 else ""
+        c0 = linha_limpa[0]
 
         if c0.startswith("MATRÍCULA") or c0.startswith("MATRICULA"):
             aluno_atual = {
-                "Matrícula": linha[1].strip().removesuffix(".0") if len(linha) > 1 else "",
-                "Aluno": linha[3].strip() if len(linha) > 3 else "",
-                "Período": linha[9].strip() if len(linha) > 9 else "",
+                "Matrícula": linha_limpa[1].removesuffix(".0") if len(linha_limpa) > 1 else "",
+                "Aluno": linha_limpa[3] if len(linha_limpa) > 3 else "",
+                "Período": linha_limpa[9] if len(linha_limpa) > 9 else "",
             }
         elif c0.startswith("COLÉGIO") or c0.startswith("COLEGIO"):
-            aluno_atual["Colégio"] = linha[1].strip() if len(linha) > 1 else ""
-            aluno_atual["Curso"] = linha[5].strip() if len(linha) > 5 else ""
-            aluno_atual["Turma"] = linha[9].strip().removesuffix(".0") if len(linha) > 9 else ""
+            aluno_atual["Colégio"] = linha_limpa[1] if len(linha_limpa) > 1 else ""
+            aluno_atual["Curso"] = linha_limpa[5] if len(linha_limpa) > 5 else ""
+            aluno_atual["Turma"] = linha_limpa[9].removesuffix(".0") if len(linha_limpa) > 9 else ""
         elif c0 == "Disciplina" or c0 == "":
             continue
         else:
-            nota_1 = to_float(linha[1]) if len(linha) > 1 else None
-            faltas_1 = to_float(linha[2]) if len(linha) > 2 else 0.0
-            nota_2 = to_float(linha[3]) if len(linha) > 3 else None
-            faltas_2 = to_float(linha[4]) if len(linha) > 4 else 0.0
-            nota_3 = to_float(linha[5]) if len(linha) > 5 else None
-            faltas_3 = to_float(linha[6]) if len(linha) > 6 else 0.0
-            total_nota = to_float(linha[7]) if len(linha) > 7 else None
-            total_faltas = to_float(linha[8]) if len(linha) > 8 else 0.0
-            recuperacao = to_float(linha[9]) if len(linha) > 9 else None
+            nota_1 = to_float(linha_limpa[1]) if len(linha_limpa) > 1 else None
+            faltas_1 = to_float(linha_limpa[2]) if len(linha_limpa) > 2 else 0.0
+            nota_2 = to_float(linha_limpa[3]) if len(linha_limpa) > 3 else None
+            faltas_2 = to_float(linha_limpa[4]) if len(linha_limpa) > 4 else 0.0
+            nota_3 = to_float(linha_limpa[5]) if len(linha_limpa) > 5 else None
+            faltas_3 = to_float(linha_limpa[6]) if len(linha_limpa) > 6 else 0.0
+            total_nota = to_float(linha_limpa[7]) if len(linha_limpa) > 7 else None
+            total_faltas = to_float(linha_limpa[8]) if len(linha_limpa) > 8 else 0.0
+            recuperacao = to_float(linha_limpa[9]) if len(linha_limpa) > 9 else None
 
             nota_final = recuperacao if (recuperacao is not None and recuperacao > (total_nota or 0)) else total_nota
 
@@ -82,13 +98,16 @@ def processar_boletins(conteudo_bytes: bytes) -> pd.DataFrame:
     return pd.DataFrame(registros)
 
 
-arquivo = st.file_uploader("Envie o arquivo CSV exportado do sistema escolar", type=["csv", "txt"])
+arquivo = st.file_uploader(
+    "Envie a planilha de boletins (.xlsx, .xls ou .csv)",
+    type=["xlsx", "xls", "csv"],
+)
 
 if arquivo is None:
-    st.info("👆 Envie o arquivo CSV de boletins acima para gerar os gráficos e relatórios.")
+    st.info("👆 Selecione o arquivo Excel ou CSV acima para visualizar os dados.")
     st.stop()
 
-df = processar_boletins(arquivo.getvalue())
+df = processar_boletins(arquivo.name, arquivo.getvalue())
 
 if df.empty:
     st.error("Não foi possível identificar registros de alunos neste arquivo.")
@@ -175,12 +194,15 @@ with aba3:
         hide_index=True,
     )
 
-# Exportar base tratada em formato tabular limpo
+# Exportar base tratada em Excel (.xlsx)
 st.divider()
-csv_limpo = df_filtrado.to_csv(index=False).encode("utf-8-sig")
+buffer_excel = io.BytesIO()
+with pd.ExcelWriter(buffer_excel, engine="openpyxl") as writer:
+    df_filtrado.to_excel(writer, index=False, sheet_name="Boletins_Consolidados")
+
 st.download_button(
-    "⬇️ Baixar Planilha Consolidada (CSV limpo)",
-    data=csv_limpo,
-    file_name="boletins_consolidados.csv",
-    mime="text/csv",
+    "⬇️ Baixar Planilha Consolidada (.xlsx)",
+    data=buffer_excel.getvalue(),
+    file_name="boletins_consolidados.xlsx",
+    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 )
