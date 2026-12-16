@@ -29,8 +29,25 @@ def extrair_linhas(nome_arquivo: str, conteudo_bytes: bytes) -> list[list[str]]:
     nome_lower = nome_arquivo.lower()
     linhas_brutas = []
 
-    if nome_lower.endswith((".xlsx", ".xls")):
-        abas = pd.read_excel(io.BytesIO(conteudo_bytes), sheet_name=None, header=None, dtype=str)
+    if nome_lower.endswith(".xlsx"):
+        abas = pd.read_excel(
+            io.BytesIO(conteudo_bytes),
+            sheet_name=None,
+            header=None,
+            dtype=str,
+            engine="openpyxl",
+        )
+        for df_aba in abas.values():
+            df_aba = df_aba.fillna("")
+            linhas_brutas.extend(df_aba.values.tolist())
+    elif nome_lower.endswith(".xls"):
+        abas = pd.read_excel(
+            io.BytesIO(conteudo_bytes),
+            sheet_name=None,
+            header=None,
+            dtype=str,
+            engine="xlrd",
+        )
         for df_aba in abas.values():
             df_aba = df_aba.fillna("")
             linhas_brutas.extend(df_aba.values.tolist())
