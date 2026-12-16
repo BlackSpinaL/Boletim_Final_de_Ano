@@ -150,7 +150,6 @@ def montar_dados_ata(df_base: pd.DataFrame, media_corte: float):
     )
 
     dados_alunos = []
-    max_rec = 1
 
     for _, row_aluno in alunos_unicos.iterrows():
         turma = row_aluno["Turma"]
@@ -204,8 +203,6 @@ def montar_dados_ata(df_base: pd.DataFrame, media_corte: float):
             else:
                 situacao_final = "Aprovado"
 
-        max_rec = max(max_rec, len(em_recuperacao))
-
         dados_alunos.append({
             "turma": turma,
             "aluno": nome,
@@ -217,10 +214,10 @@ def montar_dados_ata(df_base: pd.DataFrame, media_corte: float):
             "situacao_final": situacao_final,
         })
 
-    return disciplinas_ordenadas, dados_alunos, max_rec
+    return disciplinas_ordenadas, dados_alunos
 def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
     buffer = io.BytesIO()
-    disciplinas, dados_alunos, max_rec = montar_dados_ata(df_base, media_corte)
+    disciplinas, dados_alunos = montar_dados_ata(df_base, media_corte)
     num_disc = len(disciplinas)
 
     with pd.ExcelWriter(buffer, engine="openpyxl") as writer:
@@ -251,9 +248,7 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
         col_disc_ini = 3
         col_disc_fim = col_disc_ini + num_disc - 1
         col_sit_aluno = col_disc_fim + 1
-        col_lista_ini = col_sit_aluno + 1
-        col_lista_fim = col_lista_ini + max_rec - 1
-        col_total = col_lista_fim + 1
+        col_total = col_sit_aluno + 1
         col_res_disc = col_total + 1
         col_res_nota = col_total + 2
         col_res_status = col_total + 3
@@ -280,9 +275,6 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
 
         ws.cell(1, col_sit_aluno, "Situação do Aluno")
         ws.merge_cells(start_row=1, start_column=col_sit_aluno, end_row=3, end_column=col_sit_aluno)
-
-        ws.cell(1, col_lista_ini, "Lista das Disciplinas em Recuperação")
-        ws.merge_cells(start_row=1, start_column=col_lista_ini, end_row=3, end_column=col_lista_fim)
 
         ws.cell(1, col_total, "Total")
         ws.merge_cells(start_row=1, start_column=col_total, end_row=3, end_column=col_total)
@@ -340,11 +332,6 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
                     cel.fill = fill_aprov
                     cel.font = fonte_aprov
 
-            for idx_rec in range(max_rec):
-                c_idx = col_lista_ini + idx_rec
-                nome_rec = recs[idx_rec]["disciplina"] if idx_rec < len(recs) else ""
-                ws.cell(linha_atual, c_idx, nome_rec)
-
             if recs:
                 for offset, rec_info in enumerate(recs):
                     r_sub = linha_atual + offset
@@ -370,9 +357,7 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
                 colunas_para_mesclar = (
                     [col_turma, col_aluno]
                     + list(range(col_disc_ini, col_disc_fim + 1))
-                    + [col_sit_aluno]
-                    + list(range(col_lista_ini, col_lista_fim + 1))
-                    + [col_total, col_sit_final]
+                    + [col_sit_aluno, col_total, col_sit_final]
                 )
                 for col_m in colunas_para_mesclar:
                     ws.merge_cells(
@@ -387,7 +372,7 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
                 for c in range(1, col_sit_final + 1):
                     cel = ws.cell(r_sub, c)
                     cel.border = borda
-                    if c in (col_aluno, col_res_disc) or (col_lista_ini <= c <= col_lista_fim):
+                    if c in (col_aluno, col_res_disc):
                         cel.alignment = alinhamento_esq
                     else:
                         cel.alignment = alinhamento_centro
@@ -417,8 +402,6 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
         for idx in range(num_disc):
             ws.column_dimensions[get_column_letter(col_disc_ini + idx)].width = 18
         ws.column_dimensions[get_column_letter(col_sit_aluno)].width = 18
-        for idx in range(max_rec):
-            ws.column_dimensions[get_column_letter(col_lista_ini + idx)].width = 22
         ws.column_dimensions[get_column_letter(col_total)].width = 9
         ws.column_dimensions[get_column_letter(col_res_disc)].width = 24
         ws.column_dimensions[get_column_letter(col_res_nota)].width = 16
@@ -475,7 +458,7 @@ aba1, aba2, aba3, aba4 = st.tabs([
 with aba1:
     st.subheader("Prévia da Ata de Recuperação")
     st.caption("Células cinzas (`---`) indicam disciplinas que o aluno não cursa.")
-    disciplinas_ata, dados_alunos_ata, _ = montar_dados_ata(df_filtrado, media_corte)
+    disciplinas_ata, dados_alunos_ata = montar_dados_ata(df_filtrado, media_corte)
 
     linhas_previa = []
     for item in dados_alunos_ata:
@@ -486,7 +469,6 @@ with aba1:
         for d in disciplinas_ata:
             linha_dict[d] = item["mapa_disc"].get(d, "---")
         linha_dict["Situação do Aluno"] = item["situacao_aluno"]
-        linha_dict["Disciplinas em Rec."] = ", ".join(r["disciplina"] for r in item["em_recuperacao"]) or "-"
         linha_dict["Total"] = item["total_rec"]
         linha_dict["Resultado Rec. Final"] = (
             " | ".join(
