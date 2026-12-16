@@ -11,7 +11,7 @@ st.set_page_config(
     layout="wide",
 )
 
-st.title("📊 Painel de Análise e Ata de Recuperação - CTPM")
+st.title("📊 Análise do Boletim da 3ª etapa e Recuperação do CTPM")
 st.caption("Envie a planilha de boletins (.xlsx, .xls ou .csv) para analisar o desempenho e gerar a Ata de Recuperação.")
 
 CODIGOS_DISCIPLINAS = {
