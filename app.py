@@ -190,10 +190,17 @@ def montar_dados_ata(df_base: pd.DataFrame, media_corte: float):
             else:
                 mapa_disc[disc_fmt] = "Aprovado"
 
-        if not em_recuperacao:
+        qtd_rec = len(em_recuperacao)
+
+        if qtd_rec == 0:
             situacao_aluno = "Aprovado"
             situacao_final = "Aprovado"
+        elif qtd_rec >= 4:
+            # 4 ou mais disciplinas abaixo da média = Reprovado direto
+            situacao_aluno = "Reprovado"
+            situacao_final = "Reprovado"
         else:
+            # Até 3 disciplinas = Em Recuperação
             situacao_aluno = "Em Recuperação"
             statuses = [item["status_rec"] for item in em_recuperacao]
             if "Reprovado" in statuses:
@@ -210,7 +217,7 @@ def montar_dados_ata(df_base: pd.DataFrame, media_corte: float):
             "mapa_disc": mapa_disc,
             "situacao_aluno": situacao_aluno,
             "em_recuperacao": em_recuperacao,
-            "total_rec": len(em_recuperacao),
+            "total_rec": qtd_rec,
             "situacao_final": situacao_final,
         })
 
@@ -260,7 +267,6 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
         if not periodo_titulo.lower().startswith("ano"):
             periodo_titulo = f"Ano Letivo - {periodo_titulo}"
 
-        # Linhas 1 e 2: Títulos superiores agrupados (sem mesclar com a linha 3 para manter o filtro ativo)
         ws.cell(1, col_turma, "Dados do Aluno")
         ws.merge_cells(start_row=1, start_column=col_turma, end_row=2, end_column=col_aluno)
 
@@ -276,7 +282,6 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
         ws.cell(1, col_res_disc, "Resultado da Recuperação Final")
         ws.merge_cells(start_row=1, start_column=col_res_disc, end_row=2, end_column=col_sit_final)
 
-        # Linha 3: Cabeçalhos individuais de cada coluna (onde fica a setinha do Filtro do Excel)
         ws.cell(3, col_turma, "Turma")
         ws.cell(3, col_aluno, "Aluno")
         for idx, disc in enumerate(disciplinas):
@@ -305,7 +310,6 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
             qtd_linhas = max(1, len(recs))
             linha_fim = linha_atual + qtd_linhas - 1
 
-            # Preenche Turma e Aluno em todas as sublinhas para que o filtro do Excel não deixe linhas órfãs
             for r_sub in range(linha_atual, linha_fim + 1):
                 ws.cell(r_sub, col_turma, item["turma"])
                 ws.cell(r_sub, col_aluno, item["aluno"])
@@ -377,7 +381,10 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
                         cel.font = fonte_texto
 
             c_sit_al = ws.cell(linha_atual, col_sit_aluno)
-            if item["situacao_aluno"] == "Em Recuperação":
+            if item["situacao_aluno"] == "Reprovado":
+                c_sit_al.fill = fill_rep
+                c_sit_al.font = fonte_rep
+            elif item["situacao_aluno"] == "Em Recuperação":
                 c_sit_al.fill = fill_rec
                 c_sit_al.font = fonte_rec
             else:
@@ -405,7 +412,6 @@ def gerar_excel_completo(df_base: pd.DataFrame, media_corte: float) -> bytes:
         ws.column_dimensions[get_column_letter(col_res_status)].width = 18
         ws.column_dimensions[get_column_letter(col_sit_final)].width = 18
 
-        # Ativa o filtro nativo na Linha 3 e congela os cabeçalhos (Linhas 1 a 3)
         ultima_coluna_letra = get_column_letter(col_sit_final)
         ultima_linha_dados = max(4, linha_atual - 1)
         ws.auto_filter.ref = f"A3:{ultima_coluna_letra}{ultima_linha_dados}"
